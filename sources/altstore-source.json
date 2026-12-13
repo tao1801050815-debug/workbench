@@ -16,10 +16,10 @@
       "category": "productivity",
       "versions": [
         {
-          "version": "0.10.0",
-          "date": "2026-12-13T15:07:02Z",
-          "size": 712258,
-          "downloadURL": "https://github.com/tao1801050815-debug/workbench/releases/download/v0.10.0/SurvivorWorkbench-v0.10.0-unsigned.ipa",
+          "version": "0.11.0",
+          "date": "2026-12-13T18:24:36Z",
+          "size": 727029,
+          "downloadURL": "https://github.com/tao1801050815-debug/workbench/releases/download/v0.11.0/SurvivorWorkbench-v0.11.0-unsigned.ipa",
           "localizedDescription": "《反正恋爱喜剧里没有幸存者》双端工作台常规更新：设定集同步、Gemini打包器与局域网WiFi快传。",
           "minOSVersion": "14.0"
         }
