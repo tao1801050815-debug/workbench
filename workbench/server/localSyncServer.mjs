@@ -17,6 +17,8 @@ const SYNC_STATE_FILE = path.join(WORKBENCH_DIR, '.workbench-sync.json');
 const PORT = Number(process.env.WORKBENCH_PORT || 4174);
 const SERVE_DIST = process.argv.includes('--serve-dist');
 
+const VOLUME_DIR_PATTERN = /^第[一二三四五六七八九十\d]+卷$/;
+const VOLUME_CHAPTER_PATTERN = /^第[一二三四五六七八九十\d]+卷\/正文\//;
 const ALLOWED_ROOT_DIRS = ['设定', '第一卷', '第二卷', '第三卷', '正文'];
 const ALLOWED_ROOT_FILES = new Set(['初始大纲.md']);
 
@@ -25,12 +27,15 @@ const VIRTUAL_IFACE_PATTERN =
 
 const PHYSICAL_IFACE_PATTERN = /wi-?fi|wlan|wireless|ethernet|以太网|无线|en0|en1/i;
 
-function inferCategory(relPath) {
+export function inferCategory(relPath) {
   if (relPath.startsWith('设定/')) return 'setting';
-  if (relPath.startsWith('第一卷/') || relPath.startsWith('第二卷/') || relPath.startsWith('第三卷/')) {
+  if (VOLUME_CHAPTER_PATTERN.test(relPath) || relPath.startsWith('正文/')) {
+    return 'chapter';
+  }
+  const firstSegment = relPath.split('/')[0];
+  if (VOLUME_DIR_PATTERN.test(firstSegment)) {
     return 'volume';
   }
-  if (relPath.startsWith('正文/')) return 'chapter';
   return 'other';
 }
 
@@ -165,7 +170,9 @@ export function resolveSafeNovelPath(relPath, novelRoot = DEFAULT_NOVEL_ROOT) {
   }
   const firstSegment = normalized.split('/')[0];
   const isAllowed =
-    ALLOWED_ROOT_FILES.has(normalized) || ALLOWED_ROOT_DIRS.includes(firstSegment);
+    ALLOWED_ROOT_FILES.has(normalized) ||
+    ALLOWED_ROOT_DIRS.includes(firstSegment) ||
+    VOLUME_DIR_PATTERN.test(firstSegment);
   if (!isAllowed) return null;
 
   const rootResolved = path.resolve(novelRoot);
@@ -192,7 +199,16 @@ export function scanNovelFiles(novelRoot = DEFAULT_NOVEL_ROOT) {
     }
   }
 
-  for (const dirName of ALLOWED_ROOT_DIRS) {
+  const scanDirs = new Set(ALLOWED_ROOT_DIRS);
+  if (fs.existsSync(novelRoot)) {
+    for (const entry of fs.readdirSync(novelRoot, { withFileTypes: true })) {
+      if (entry.isDirectory() && VOLUME_DIR_PATTERN.test(entry.name)) {
+        scanDirs.add(entry.name);
+      }
+    }
+  }
+
+  for (const dirName of scanDirs) {
     const dirAbs = path.join(novelRoot, dirName);
     if (!fs.existsSync(dirAbs)) continue;
     walkDir(dirAbs, dirName, results);

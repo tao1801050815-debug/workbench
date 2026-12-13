@@ -4,6 +4,7 @@ import http from 'node:http';
 import {
   computeSyncDiff,
   createSyncServer,
+  inferCategory,
   listLanInterfaces,
   resolveSafeNovelPath,
   scanNovelFiles,
@@ -19,6 +20,13 @@ test('路径安全校验拦截越界与非 md 文件', () => {
   const ok = resolveSafeNovelPath('设定/总设定集.md');
   assert.ok(ok);
   assert.equal(ok.normalized, '设定/总设定集.md');
+
+  const volChapter = resolveSafeNovelPath('第一卷/正文/第01章_序幕.md');
+  assert.ok(volChapter);
+  assert.equal(volChapter.normalized, '第一卷/正文/第01章_序幕.md');
+  assert.equal(inferCategory('第一卷/正文/第01章_序幕.md'), 'chapter');
+  assert.equal(inferCategory('第二卷/正文/第11章_新篇.md'), 'chapter');
+  assert.equal(inferCategory('第一卷/卷纲.md'), 'volume');
 });
 
 test('工作区扫描能读取设定与第一卷文档', () => {

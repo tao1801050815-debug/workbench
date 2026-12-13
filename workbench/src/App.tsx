@@ -65,7 +65,9 @@ export default function App() {
     const bibleMeta = files.find((f) => f.path === '设定/总设定集.md');
     const volMeta = files.find((f) => f.path === '第一卷/卷纲.md');
     const chapMeta = files.find((f) => f.path.startsWith('第一卷/细纲_'));
-    const firstChapter = !editingPathRef.current ? files.find((f) => f.path.startsWith('正文/')) : undefined;
+    const firstChapter = !editingPathRef.current
+      ? files.find((f) => f.category === 'chapter')
+      : undefined;
 
     const [bibleFile, volFile, chapFile, firstChapFile] = await Promise.all([
       bibleMeta ? workspaceStorage.readFile(bibleMeta.path) : Promise.resolve(null),
@@ -156,10 +158,23 @@ export default function App() {
     setActiveTab('write');
   };
 
+  const currentVolumeDir = useMemo(() => {
+    const sourcePath = chapterOutlineFile?.path || volumeOutline?.path || '第一卷/卷纲.md';
+    const firstSegment = sourcePath.split('/')[0];
+    return /^第[一二三四五六七八九十\d]+卷$/.test(firstSegment) ? firstSegment : '第一卷';
+  }, [chapterOutlineFile, volumeOutline]);
+
+  const buildChapterFilePath = useCallback(
+    (num: number, title: string) => {
+      const padded = String(num).padStart(2, '0');
+      const safeTitle = title.replace(/[\\/:*?"<>|]/g, '').slice(0, 24) || '未命名';
+      return `${currentVolumeDir}/正文/第${padded}章_${safeTitle}.md`;
+    },
+    [currentVolumeDir],
+  );
+
   const handleCreateChapter = async (num: number, title: string) => {
-    const padded = String(num).padStart(2, '0');
-    const safeTitle = title.replace(/[\\/:*?"<>|]/g, '').slice(0, 24) || '未命名';
-    const targetPath = `正文/第${padded}章_${safeTitle}.md`;
+    const targetPath = buildChapterFilePath(num, title);
     const initial = `# 第 ${num} 章：${title}\n\n`;
     const saved = await workspaceStorage.writeFile(targetPath, initial);
     setEditingFile(saved);
@@ -619,9 +634,7 @@ export default function App() {
             previousChapterTail={editorContent}
             onSelectChapter={setSelectedPromptChapter}
             onImportChapter={async (num, title, cleanedText) => {
-              const padded = String(num).padStart(2, '0');
-              const safeTitle = title.replace(/[\\/:*?"<>|]/g, '').slice(0, 24) || '未命名';
-              const targetPath = `正文/第${padded}章_${safeTitle}.md`;
+              const targetPath = buildChapterFilePath(num, title);
               const saved = await workspaceStorage.writeFile(targetPath, `# 第 ${num} 章：${title}\n\n${cleanedText}`);
               setEditingFile(saved);
               setEditorContent(saved.content);

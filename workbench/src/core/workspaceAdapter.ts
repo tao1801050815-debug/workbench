@@ -16,12 +16,18 @@ export const DEFAULT_SYNC_CONFIG: SyncConfig = {
   lanPin: '',
 };
 
+const VOLUME_DIR_PATTERN = /^第[一二三四五六七八九十\d]+卷$/;
+const VOLUME_CHAPTER_PATTERN = /^第[一二三四五六七八九十\d]+卷\/正文\//;
+
 export function inferCategory(filePath: string): FileCategory {
   if (filePath.startsWith('设定/')) return 'setting';
-  if (filePath.startsWith('第一卷/') || filePath.startsWith('第二卷/') || filePath.startsWith('第三卷/')) {
+  if (VOLUME_CHAPTER_PATTERN.test(filePath) || filePath.startsWith('正文/')) {
+    return 'chapter';
+  }
+  const firstSegment = filePath.split('/')[0];
+  if (VOLUME_DIR_PATTERN.test(firstSegment)) {
     return 'volume';
   }
-  if (filePath.startsWith('正文/')) return 'chapter';
   return 'other';
 }
 

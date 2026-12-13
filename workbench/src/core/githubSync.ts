@@ -22,12 +22,14 @@ function fromBase64Utf8(b64: string): string {
   return TEXT_DECODER.decode(bytes);
 }
 
-const ALLOWED_PREFIXES = ['设定/', '第一卷/', '第二卷/', '第三卷/', '正文/'];
+const ALLOWED_PREFIXES = ['设定/', '正文/'];
+const VOLUME_PREFIX_PATTERN = /^第[一二三四五六七八九十\d]+卷\//;
 const ALLOWED_ROOT_FILES = new Set(['初始大纲.md']);
 
 function isTrackedNovelPath(filePath: string): boolean {
   if (!filePath.endsWith('.md')) return false;
   if (ALLOWED_ROOT_FILES.has(filePath)) return true;
+  if (VOLUME_PREFIX_PATTERN.test(filePath)) return true;
   return ALLOWED_PREFIXES.some((prefix) => filePath.startsWith(prefix));
 }
 
