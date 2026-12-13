@@ -1,0 +1,116 @@
+name: Build iOS Unsigned IPA & Update Self-Sign Sources
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_bump:
+        description: '可选版本号覆盖 (例如 1.0.1，留空则读取 package.json)'
+        required: false
+        default: ''
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install & Build Web Assets
+        working-directory: workbench
+        run: |
+          npm ci
+          npm run build
+
+      - name: Initialize iOS Project if Needed & Sync Capacitor
+        working-directory: workbench
+        run: |
+          if [ ! -d "ios" ]; then
+            npx cap add ios
+          fi
+          npx cap sync ios
+
+      - name: Configure iOS Local Network Permissions in Info.plist
+        working-directory: workbench
+        run: |
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Delete :NSLocalNetworkUsageDescription" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 用于在同一WiFi下连接PC本地工作台完成设定与正文快传" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
+
+      - name: Archive Unsigned iOS App
+        working-directory: workbench
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build/App.xcarchive \
+            archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package Unsigned .ipa
+        id: pack
+        working-directory: workbench
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          VERSION="${{ github.event.inputs.version_bump }}"
+          if [ -z "$VERSION" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            if [ "$VERSION" = "${GITHUB_REF_NAME}" ] || [ -z "$VERSION" ]; then
+              VERSION="$PKG_VER"
+            fi
+          fi
+          mkdir -p build/Payload
+          cp -r build/App.xcarchive/Products/Applications/App.app build/Payload/App.app
+          IPA_NAME="SurvivorWorkbench-v${VERSION}-unsigned.ipa"
+          (cd build && zip -qr "$IPA_NAME" Payload)
+          IPA_SIZE=$(stat -f%z "build/$IPA_NAME")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "ipa_name=$IPA_NAME" >> "$GITHUB_OUTPUT"
+          echo "ipa_path=workbench/build/$IPA_NAME" >> "$GITHUB_OUTPUT"
+          echo "ipa_size=$IPA_SIZE" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release with Unsigned .ipa
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.pack.outputs.version }}
+          name: 幸存者工作台 v${{ steps.pack.outputs.version }}
+          files: ${{ steps.pack.outputs.ipa_path }}
+          body: |
+            未签名 iOS 安装包（供 AltStore / SideStore / 轻松签重签安装）。
+            - 支持设定集与人物书、卷纲细纲、Gemini 网页端一键打包、正文体检与 GitHub/局域网 WiFi 同步。
+
+      - name: Update AltStore & ESign Source JSONs
+        working-directory: workbench
+        env:
+          APP_VERSION: ${{ steps.pack.outputs.version }}
+          IPA_SIZE: ${{ steps.pack.outputs.ipa_size }}
+          IPA_DOWNLOAD_URL: https://github.com/${{ github.repository }}/releases/download/v${{ steps.pack.outputs.version }}/${{ steps.pack.outputs.ipa_name }}
+        run: |
+          node scripts/generate_sources.mjs
+
+      - name: Commit Updated Source JSONs
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sources/altstore-source.json sources/esign-source.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(ios): update self-sign sources for v${{ steps.pack.outputs.version }}"
+            git push
+          fi

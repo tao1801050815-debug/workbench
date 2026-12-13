@@ -1,0 +1,19 @@
+{
+  "name": "幸存者小说工作台源 (ESign)",
+  "identifier": "com.kasuga.survivor.workbench.esign",
+  "sourceURL": "https://raw.githubusercontent.com/tao1801050815-debug/workbench/main/sources/esign-source.json",
+  "apps": [
+    {
+      "name": "幸存者工作台",
+      "bundleIdentifier": "com.kasuga.survivor.workbench",
+      "version": "1.0.0",
+      "versionDate": "2026-12-13T14:17:59.761Z",
+      "size": 0,
+      "downloadURL": "https://github.com/tao1801050815-debug/workbench/releases/download/v1.0.0/SurvivorWorkbench-v1.0.0-unsigned.ipa",
+      "developerName": "Kasuga Haruma",
+      "localizedDescription": "《反正恋爱喜剧里没有幸存者》双端工作台常规更新：设定集同步、Gemini打包器与局域网WiFi快传。",
+      "iconURL": "https://raw.githubusercontent.com/tao1801050815-debug/workbench/main/workbench/public/icon.png",
+      "tintColor": "#2B547E"
+    }
+  ]
+}

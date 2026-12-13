@@ -1,0 +1,17 @@
+# 运行时产物与本地依赖
+node_modules/
+workbench/node_modules/
+workbench/dist/
+workbench/build/
+workbench/ios/
+.DS_Store
+*.log
+
+# 小说设定、大纲、正文与本地 Agent Skill 仅留存本地/私有小说仓库，不推入公开工作台仓库
+初始大纲.md
+设定/
+第一卷/
+第二卷/
+第三卷/
+正文/
+.agents/
