@@ -5,8 +5,9 @@ const config: CapacitorConfig = {
   appName: '幸存者工作台',
   webDir: 'dist',
   ios: {
-    contentInset: 'always',
+    contentInset: 'never',
     allowsLinkPreview: false,
+    scrollEnabled: false,
   },
   server: {
     androidScheme: 'https',

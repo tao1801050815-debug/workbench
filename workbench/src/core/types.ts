@@ -55,6 +55,33 @@ export interface SyncConfig {
   lanPin: string;
 }
 
+export interface LanInterfaceInfo {
+  name: string;
+  ip: string;
+  url: string;
+  isVirtual: boolean;
+  recommended: boolean;
+}
+
+export interface RecentPeerInfo {
+  ip: string;
+  lastSeenAt: number;
+  userAgent: string;
+}
+
+export interface LanServerInfo {
+  name: string;
+  hostname?: string;
+  lanIp: string;
+  port: number;
+  lanUrl: string;
+  allLanUrls: LanInterfaceInfo[];
+  clientIp?: string;
+  recentPeers?: RecentPeerInfo[];
+  pin: string;
+  novelRoot?: string;
+}
+
 export interface SyncDiffItem {
   path: string;
   status: 'pc-only' | 'ios-only' | 'pc-newer' | 'ios-newer' | 'conflict' | 'same';

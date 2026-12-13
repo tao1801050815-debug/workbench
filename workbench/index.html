@@ -7,11 +7,27 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#faf8f5" />
     <link rel="icon" type="image/png" href="/icon.png" />
     <link rel="apple-touch-icon" href="/icon.png" />
     <title>幸存者工作台 · 《反正恋爱喜剧里没有幸存者》</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('survivor_theme_mode_v1') || 'system';
+          var isDark =
+            saved === 'dark' ||
+            (saved === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (isDark) {
+            document.documentElement.classList.add('dark');
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', '#121418');
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-[#faf8f5] text-[#1f2328] antialiased selection:bg-[#c84b31]/20">
+  <body class="bg-paper text-ink antialiased selection:bg-accent/20">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

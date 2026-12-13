@@ -135,11 +135,35 @@ export async function pushAllToGithub(config: SyncConfig): Promise<number> {
 export async function syncWithLanServer(
   lanServerUrl: string,
   pin: string,
-): Promise<{ pulled: number; pushed: number; diffs: SyncDiffItem[] }> {
-  const baseUrl = lanServerUrl.replace(/\/+$/, '');
+): Promise<{
+  pulled: number;
+  pushed: number;
+  unchanged: number;
+  diffs: SyncDiffItem[];
+  pcIp?: string;
+  clientIp?: string;
+}> {
+  const baseUrl = lanServerUrl.trim().replace(/\/+$/, '');
   const { files: localFiles } = await workspaceStorage.listFiles();
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (pin) headers['x-workbench-pin'] = pin;
+  if (pin.trim()) headers['x-workbench-pin'] = pin.trim();
+
+  // 先核对 PC 端信息，拿到双端 IP 并确认连通性
+  let pcIp: string | undefined;
+  let clientIp: string | undefined;
+  try {
+    const infoRes = await fetch(`${baseUrl}/api/info`, { cache: 'no-store' });
+    if (infoRes.ok) {
+      const info = (await infoRes.json()) as { lanIp?: string; clientIp?: string; pin?: string };
+      pcIp = info.lanIp;
+      clientIp = info.clientIp;
+      if (!headers['x-workbench-pin'] && info.pin) {
+        headers['x-workbench-pin'] = info.pin;
+      }
+    }
+  } catch {
+    throw new Error(`无法连接到 PC 同步服务 (${baseUrl})，请确认双端在同一 WiFi 且 PC 已放行 4174 端口`);
+  }
 
   const diffRes = await fetch(`${baseUrl}/api/sync/diff`, {
     method: 'POST',
@@ -147,16 +171,29 @@ export async function syncWithLanServer(
     body: JSON.stringify({ files: localFiles }),
   });
   if (!diffRes.ok) {
-    throw new Error(`局域网连接失败 (${diffRes.status}): ${await diffRes.text()}`);
+    let reason = await diffRes.text();
+    try {
+      const parsed = JSON.parse(reason) as { error?: string };
+      if (parsed.error) reason = parsed.error;
+    } catch {
+      // keep raw text
+    }
+    throw new Error(`局域网同步被拒绝 (${diffRes.status}): ${reason}`);
   }
 
   const { diffs } = (await diffRes.json()) as { diffs: SyncDiffItem[] };
   let pulled = 0;
   let pushed = 0;
+  let unchanged = 0;
 
   for (const item of diffs) {
-    if (item.status === 'pc-only' || item.status === 'pc-newer') {
-      const res = await fetch(`${baseUrl}/api/file?path=${encodeURIComponent(item.path)}`, { headers });
+    if (item.status === 'same') {
+      unchanged += 1;
+    } else if (item.status === 'pc-only' || item.status === 'pc-newer') {
+      const res = await fetch(`${baseUrl}/api/file?path=${encodeURIComponent(item.path)}`, {
+        headers,
+        cache: 'no-store',
+      });
       if (res.ok) {
         const remote = (await res.json()) as WorkspaceFile;
         await workspaceStorage.writeFile(item.path, remote.content);
@@ -175,7 +212,7 @@ export async function syncWithLanServer(
     }
   }
 
-  return { pulled, pushed, diffs };
+  return { pulled, pushed, unchanged, diffs, pcIp, clientIp };
 }
 
 export type { WorkspaceFileMeta };

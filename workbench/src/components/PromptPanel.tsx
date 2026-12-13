@@ -14,7 +14,7 @@ interface PromptPanelProps {
   onImportChapter: (chapterNum: number, title: string, cleanedText: string) => Promise<void>;
 }
 
-export const PromptPanel: React.FC<PromptPanelProps> = ({
+export const PromptPanel: React.FC<PromptPanelProps> = React.memo(({
   characters,
   chapters,
   selectedChapterNumber,
@@ -72,7 +72,7 @@ export const PromptPanel: React.FC<PromptPanelProps> = ({
   };
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto pb-12">
+    <div className="space-y-6 max-w-4xl mx-auto pb-6">
       <div>
         <h2 className="text-xl font-bold text-ink">Gemini 网页端协作打包台</h2>
         <p className="text-sm text-ink/60 mt-1">
@@ -80,7 +80,7 @@ export const PromptPanel: React.FC<PromptPanelProps> = ({
         </p>
       </div>
 
-      <div className="rounded-xl border border-ink/10 bg-white p-5 space-y-4 shadow-sm">
+      <div className="rounded-xl border border-ink/10 bg-surface p-5 space-y-4 shadow-sm">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <label className="block">
             <span className="text-xs font-semibold text-ink/70">选择目标章节</span>
@@ -140,7 +140,7 @@ export const PromptPanel: React.FC<PromptPanelProps> = ({
             placeholder="例如：这一段对话节奏再快一点，枫锤肩膀的动作写得更自然"
             value={extraNote}
             onChange={(e) => setExtraNote(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-ink/15 px-3 py-2 text-sm focus:border-sea focus:outline-none"
+            className="mt-1 w-full rounded-lg border border-ink/15 bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink/40 focus:border-sea focus:outline-none"
           />
         </label>
 
@@ -169,7 +169,7 @@ export const PromptPanel: React.FC<PromptPanelProps> = ({
       </div>
 
       {/* 从 Gemini 贴回正文 */}
-      <div className="rounded-xl border border-ink/10 bg-white p-5 space-y-3 shadow-sm">
+      <div className="rounded-xl border border-ink/10 bg-surface p-5 space-y-3 shadow-sm">
         <div className="flex items-center justify-between">
           <h3 className="text-base font-semibold text-ink">从 Gemini 网页端贴回正文入库</h3>
           {importMsg && <span className="text-xs font-medium text-sea">{importMsg}</span>}
@@ -179,7 +179,7 @@ export const PromptPanel: React.FC<PromptPanelProps> = ({
           onChange={(e) => setImportText(e.target.value)}
           rows={7}
           placeholder="把 Gemini 网页端写好的正文粘贴到这里，点击下方按钮即可自动清洗并存为章节文件..."
-          className="w-full rounded-lg border border-ink/15 p-3 text-sm leading-relaxed focus:border-sea focus:outline-none"
+          className="w-full rounded-lg border border-ink/15 bg-surface p-3 text-sm leading-relaxed text-ink placeholder:text-ink/40 focus:border-sea focus:outline-none"
         />
         <button
           type="button"
@@ -193,4 +193,4 @@ export const PromptPanel: React.FC<PromptPanelProps> = ({
       </div>
     </div>
   );
-};
+});

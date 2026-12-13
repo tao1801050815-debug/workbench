@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { computeSyncDiff, createSyncServer, resolveSafeNovelPath, scanNovelFiles } from '../server/localSyncServer.mjs';
+import {
+  computeSyncDiff,
+  createSyncServer,
+  listLanInterfaces,
+  resolveSafeNovelPath,
+  scanNovelFiles,
+} from '../server/localSyncServer.mjs';
 import { buildSourceDocuments } from '../scripts/generate_sources.mjs';
 
 test('路径安全校验拦截越界与非 md 文件', () => {
@@ -58,8 +64,26 @@ test('双格式自签名软件源 JSON 字段完整', () => {
   assert.equal(esignSource.apps[0].downloadURL, 'https://example.com/app.ipa');
 });
 
+test('网卡智能排序优先选择物理 Wi-Fi/以太网并降权虚拟网卡', () => {
+  const mockNets = {
+    'vEthernet (WSL)': [{ family: 'IPv4', internal: false, address: '172.24.16.1' }],
+    'VMware Network Adapter VMnet8': [{ family: 'IPv4', internal: false, address: '192.168.183.1' }],
+    'Clash Meta': [{ family: 'IPv4', internal: false, address: '198.18.0.1' }],
+    'WLAN': [{ family: 'IPv4', internal: false, address: '192.168.31.88' }],
+    'Loopback Pseudo-Interface 1': [{ family: 'IPv4', internal: true, address: '127.0.0.1' }],
+  };
+
+  const list = listLanInterfaces(mockNets, 4174);
+  assert.equal(list.length, 4);
+  assert.equal(list[0].ip, '192.168.31.88');
+  assert.equal(list[0].recommended, true);
+  assert.equal(list[0].isVirtual, false);
+  assert.equal(list.find((i) => i.name.includes('WSL'))?.isVirtual, true);
+  assert.equal(list.find((i) => i.name.includes('Clash'))?.isVirtual, true);
+});
+
 test('PC 本地同步服务 HTTP 接口集成测试', async () => {
-  const server = createSyncServer();
+  const server = createSyncServer({ pin: '4321' });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address();
   const baseUrl = `http://127.0.0.1:${addr.port}`;
@@ -69,7 +93,10 @@ test('PC 本地同步服务 HTTP 接口集成测试', async () => {
     assert.equal(infoRes.status, 200);
     const info = await infoRes.json();
     assert.equal(info.name, 'survivor-workbench-sync');
-    assert.ok(info.pin);
+    assert.equal(info.pin, '4321');
+    assert.ok(Array.isArray(info.allLanUrls));
+    assert.equal(info.clientIp, '127.0.0.1');
+    assert.ok(info.hostname);
 
     const filesRes = await fetch(`${baseUrl}/api/files`);
     assert.equal(filesRes.status, 200);

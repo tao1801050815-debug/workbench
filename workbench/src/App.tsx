@@ -1,19 +1,31 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
   FileEdit,
   ListChecks,
+  Monitor,
+  Moon,
   Plus,
   RefreshCw,
   Save,
   Sparkles,
+  Sun,
   Users,
 } from 'lucide-react';
 import type { ChapterOutlineItem, CharacterCard, SyncConfig, WorkspaceFile, WorkspaceFileMeta } from './core/types';
 import { checkDraftText } from './core/draftChecker';
 import { parseChaptersFromOutline, parseCharactersFromMasterBible } from './core/promptBuilder';
+import {
+  applyThemeMode,
+  getInitialThemeMode,
+  getThemeModeLabel,
+  loadSavedThemeMode,
+  nextThemeMode,
+  saveThemeMode,
+  type ThemeMode,
+} from './core/theme';
 import { DEFAULT_SYNC_CONFIG, loadSyncConfig, workspaceStorage } from './core/workspaceAdapter';
 import { PromptPanel } from './components/PromptPanel';
 import { SyncPanel } from './components/SyncPanel';
@@ -38,8 +50,12 @@ export default function App() {
   const [showRawBible, setShowRawBible] = useState(false);
   const [selectedPromptChapter, setSelectedPromptChapter] = useState(1);
   const [syncConfig, setSyncConfig] = useState<SyncConfig>(DEFAULT_SYNC_CONFIG);
+  const [themeMode, setThemeMode] = useState<ThemeMode>(getInitialThemeMode);
 
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
+  const editingPathRef = useRef<string | null>(null);
+  editingPathRef.current = editingFile?.path ?? null;
 
   const refreshWorkspace = useCallback(async () => {
     const { mode, files } = await workspaceStorage.listFiles();
@@ -47,29 +63,67 @@ export default function App() {
     setFileMetas(files);
 
     const bibleMeta = files.find((f) => f.path === '设定/总设定集.md');
-    if (bibleMeta) setMasterBible(await workspaceStorage.readFile(bibleMeta.path));
-
     const volMeta = files.find((f) => f.path === '第一卷/卷纲.md');
-    if (volMeta) setVolumeOutline(await workspaceStorage.readFile(volMeta.path));
-
     const chapMeta = files.find((f) => f.path.startsWith('第一卷/细纲_'));
-    if (chapMeta) setChapterOutlineFile(await workspaceStorage.readFile(chapMeta.path));
+    const firstChapter = !editingPathRef.current ? files.find((f) => f.path.startsWith('正文/')) : undefined;
 
-    // 默认加载第一章正文（如果存在），否则保持空或第一个正文
-    const firstChapter = files.find((f) => f.path.startsWith('正文/'));
-    if (firstChapter && !editingFile) {
-      const loaded = await workspaceStorage.readFile(firstChapter.path);
-      if (loaded) {
-        setEditingFile(loaded);
-        setEditorContent(loaded.content);
-        setDirty(false);
-      }
+    const [bibleFile, volFile, chapFile, firstChapFile] = await Promise.all([
+      bibleMeta ? workspaceStorage.readFile(bibleMeta.path) : Promise.resolve(null),
+      volMeta ? workspaceStorage.readFile(volMeta.path) : Promise.resolve(null),
+      chapMeta ? workspaceStorage.readFile(chapMeta.path) : Promise.resolve(null),
+      firstChapter ? workspaceStorage.readFile(firstChapter.path) : Promise.resolve(null),
+    ]);
+
+    if (bibleFile) setMasterBible(bibleFile);
+    if (volFile) setVolumeOutline(volFile);
+    if (chapFile) setChapterOutlineFile(chapFile);
+
+    if (firstChapFile && !editingPathRef.current) {
+      setEditingFile(firstChapFile);
+      setEditorContent(firstChapFile.content);
+      setDirty(false);
     }
-  }, [editingFile]);
+  }, []);
 
   useEffect(() => {
     loadSyncConfig().then(setSyncConfig);
+    loadSavedThemeMode().then((saved) => {
+      setThemeMode(saved);
+      applyThemeMode(saved);
+    });
     refreshWorkspace();
+  }, [refreshWorkspace]);
+
+  useEffect(() => {
+    applyThemeMode(themeMode);
+    if (themeMode !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => applyThemeMode('system');
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [themeMode]);
+
+  const handleCycleTheme = useCallback(() => {
+    setThemeMode((prev) => {
+      const next = nextThemeMode(prev);
+      applyThemeMode(next);
+      saveThemeMode(next);
+      return next;
+    });
+  }, []);
+
+  const themeIcon =
+    themeMode === 'dark' ? (
+      <Moon className="w-3.5 h-3.5" />
+    ) : themeMode === 'light' ? (
+      <Sun className="w-3.5 h-3.5" />
+    ) : (
+      <Monitor className="w-3.5 h-3.5" />
+    );
+
+  const handleTabChange = useCallback((nextTab: TabKey) => {
+    setActiveTab(nextTab);
+    mainRef.current?.scrollTo({ top: 0 });
   }, []);
 
   const characters: CharacterCard[] = useMemo(
@@ -87,7 +141,11 @@ export default function App() {
     [fileMetas],
   );
 
-  const draftReport = useMemo(() => checkDraftText(editorContent), [editorContent]);
+  const deferredEditorContent = useDeferredValue(editorContent);
+  const draftReport = useMemo(
+    () => (activeTab === 'write' ? checkDraftText(deferredEditorContent) : null),
+    [activeTab, deferredEditorContent],
+  );
 
   const handleOpenFile = async (filePath: string) => {
     const file = await workspaceStorage.readFile(filePath);
@@ -149,13 +207,24 @@ export default function App() {
   ];
 
   return (
-    <div className="h-full flex flex-col md:flex-row bg-paper text-ink">
+    <div className="h-full flex flex-col md:flex-row bg-paper text-ink overflow-hidden">
       {/* PC 左侧边栏 */}
-      <aside className="hidden md:flex md:w-60 flex-col border-r border-ink/10 bg-white shrink-0">
+      <aside className="hidden md:flex md:w-60 flex-col border-r border-ink/10 bg-surface shrink-0">
         <div className="p-4 border-b border-ink/10">
-          <div className="flex items-center gap-2 text-sea font-bold text-base">
-            <BookOpen className="w-5 h-5 text-accent" />
-            <span>幸存者工作台</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sea font-bold text-base min-w-0">
+              <BookOpen className="w-5 h-5 text-accent shrink-0" />
+              <span className="truncate">幸存者工作台</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleCycleTheme}
+              title={`切换外观主题（当前：${getThemeModeLabel(themeMode)}）`}
+              className="inline-flex items-center gap-1 rounded-lg border border-ink/15 bg-paper px-2 py-1 text-[11px] font-medium text-ink/75 hover:border-sea shrink-0"
+            >
+              {themeIcon}
+              <span>{getThemeModeLabel(themeMode)}</span>
+            </button>
           </div>
           <p className="text-[11px] text-ink/55 mt-1 truncate">《反正恋爱喜剧里没有幸存者》</p>
         </div>
@@ -165,7 +234,7 @@ export default function App() {
             <button
               key={item.key}
               type="button"
-              onClick={() => setActiveTab(item.key)}
+              onClick={() => handleTabChange(item.key)}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition ${
                 activeTab === item.key
                   ? 'bg-sea text-white'
@@ -203,18 +272,28 @@ export default function App() {
       </aside>
 
       {/* 手机端顶部栏 */}
-      <header className="md:hidden flex items-center justify-between px-4 py-2.5 bg-white border-b border-ink/10 shrink-0">
+      <header className="md:hidden flex items-center justify-between px-4 pb-2.5 safe-pt bg-surface border-b border-ink/10 shrink-0">
         <div className="flex items-center gap-2 font-bold text-sm text-sea">
           <BookOpen className="w-4 h-4 text-accent" />
           <span>幸存者工作台</span>
         </div>
-        <span className="text-[11px] px-2 py-0.5 rounded-full bg-paper border border-ink/10 text-ink/70">
-          {storageMode === 'pc-disk' ? 'PC直连' : '离线/同步'}
-        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleCycleTheme}
+            className="inline-flex items-center gap-1 rounded-full bg-paper border border-ink/10 px-2.5 py-1 text-[11px] font-medium text-ink/75"
+          >
+            {themeIcon}
+            <span>{getThemeModeLabel(themeMode)}</span>
+          </button>
+          <span className="text-[11px] px-2 py-0.5 rounded-full bg-paper border border-ink/10 text-ink/70">
+            {storageMode === 'pc-disk' ? 'PC直连' : '离线/同步'}
+          </span>
+        </div>
       </header>
 
       {/* 主内容区 */}
-      <main className="flex-1 overflow-y-auto p-4 md:p-6">
+      <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto ios-scroll p-4 md:p-6">
         {fileMetas.length === 0 && activeTab !== 'sync' && (
           <div className="mb-5 rounded-xl border border-accent/30 bg-accent/5 p-4 text-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div>
@@ -245,7 +324,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowRawBible((v) => !v)}
-                  className="rounded-lg border border-ink/15 bg-white px-3 py-1.5 text-xs font-medium text-ink hover:bg-paper"
+                  className="rounded-lg border border-ink/15 bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-paper"
                 >
                   {showRawBible ? '切换人物卡视图' : '查看/编辑源码'}
                 </button>
@@ -253,7 +332,7 @@ export default function App() {
             </div>
 
             {showRawBible && masterBible ? (
-              <div className="bg-white rounded-xl border border-ink/10 p-4 space-y-3">
+              <div className="bg-surface rounded-xl border border-ink/10 p-4 space-y-3">
                 <div className="flex justify-between items-center">
                   <span className="text-xs font-mono text-ink/60">{masterBible.path}</span>
                   <button
@@ -273,7 +352,7 @@ export default function App() {
                 {characters.map((c) => (
                   <article
                     key={c.id}
-                    className="rounded-xl border border-ink/10 bg-white p-4 space-y-2.5 shadow-sm"
+                    className="ios-card rounded-xl border border-ink/10 bg-surface p-4 space-y-2.5"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="font-bold text-base text-sea">{c.name}</h3>
@@ -314,7 +393,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleOpenFile(volumeOutline.path)}
-                  className="rounded-lg border border-ink/15 bg-white px-3 py-1.5 text-xs font-medium text-ink hover:bg-paper"
+                  className="rounded-lg border border-ink/15 bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-paper"
                 >
                   打开全卷总纲
                 </button>
@@ -328,7 +407,7 @@ export default function App() {
                 return (
                   <div
                     key={ch.chapterNumber}
-                    className="rounded-xl border border-ink/10 bg-white p-4 space-y-2.5 shadow-sm"
+                    className="ios-card rounded-xl border border-ink/10 bg-surface p-4 space-y-2.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
@@ -398,8 +477,8 @@ export default function App() {
 
         {/* 3. 正文编辑器 & 体检仪 */}
         {activeTab === 'write' && (
-          <div className="max-w-5xl mx-auto h-full flex flex-col gap-3 pb-16 md:pb-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-xl border border-ink/10 px-4 py-2.5">
+          <div className="max-w-5xl mx-auto h-full flex flex-col gap-3 pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-surface rounded-xl border border-ink/10 px-4 py-2.5">
               <div className="flex items-center gap-2 min-w-0">
                 <select
                   value={editingFile?.path ?? ''}
@@ -432,15 +511,15 @@ export default function App() {
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 flex-1 min-h-[420px]">
               {/* 编辑框 + 移动端快捷标点栏 */}
-              <div className="lg:col-span-2 flex flex-col bg-white rounded-xl border border-ink/10 overflow-hidden shadow-sm">
-                <div className="flex items-center gap-1.5 px-3 py-2 bg-paper border-b border-ink/10 overflow-x-auto">
+              <div className="lg:col-span-2 flex flex-col bg-surface rounded-xl border border-ink/10 overflow-hidden shadow-sm">
+                <div className="flex items-center gap-1.5 px-3 py-2 bg-paper border-b border-ink/10 overflow-x-auto ios-scroll-x">
                   <span className="text-[11px] text-ink/50 shrink-0 mr-1">快捷标点：</span>
                   {PUNCTUATIONS.map((p) => (
                     <button
                       key={p}
                       type="button"
                       onClick={() => insertPunctuation(p)}
-                      className="px-2.5 py-1 rounded bg-white border border-ink/15 text-xs font-medium hover:border-sea shrink-0"
+                      className="px-2.5 py-1 rounded bg-surface border border-ink/15 text-xs font-medium hover:border-sea shrink-0"
                     >
                       {p}
                     </button>
@@ -454,15 +533,16 @@ export default function App() {
                     setDirty(true);
                   }}
                   placeholder="在此写作，或去「大纲 / 打包」页用 Gemini 网页端出稿后贴回来..."
-                  className="flex-1 w-full p-4 text-sm leading-7 text-ink resize-none focus:outline-none min-h-[340px]"
+                  className="flex-1 w-full p-4 bg-surface text-sm leading-7 text-ink placeholder:text-ink/40 resize-none focus:outline-none min-h-[340px]"
                 />
               </div>
 
               {/* 实时轻小说质量门面板 */}
-              <aside className="bg-white rounded-xl border border-ink/10 p-4 space-y-4 shadow-sm h-fit">
+              {draftReport && (
+              <aside className="bg-surface rounded-xl border border-ink/10 p-4 space-y-4 h-fit">
                 <h3 className="text-sm font-bold text-ink flex items-center gap-1.5">
                   {draftReport.bannedHits.length === 0 ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   ) : (
                     <AlertTriangle className="w-4 h-4 text-accent" />
                   )}
@@ -472,7 +552,7 @@ export default function App() {
                 <div className="space-y-2 text-xs">
                   <div className="flex justify-between">
                     <span className="text-ink/70">有效字数（目标 3000~4000）</span>
-                    <span className={`font-bold ${draftReport.inTargetRange ? 'text-emerald-600' : 'text-ink'}`}>
+                    <span className={`font-bold ${draftReport.inTargetRange ? 'text-emerald-600 dark:text-emerald-400' : 'text-ink'}`}>
                       {draftReport.totalChars} 字
                     </span>
                   </div>
@@ -486,7 +566,7 @@ export default function App() {
 
                 <div className="flex justify-between text-xs">
                   <span className="text-ink/70">对话占比（建议 35%~65%）</span>
-                  <span className={`font-bold ${draftReport.dialogueRatioOk ? 'text-emerald-600' : 'text-amber-600'}`}>
+                  <span className={`font-bold ${draftReport.dialogueRatioOk ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
                     {draftReport.dialogueRatio}%
                   </span>
                 </div>
@@ -496,7 +576,7 @@ export default function App() {
                     禁用 AI 套话扫描（{draftReport.bannedHits.length} 处）
                   </div>
                   {draftReport.bannedHits.length === 0 ? (
-                    <p className="text-xs text-emerald-700">干干净净，无禁用翻译腔。</p>
+                    <p className="text-xs text-emerald-700 dark:text-emerald-400">干干净净，无禁用翻译腔。</p>
                   ) : (
                     <ul className="space-y-1.5 max-h-40 overflow-y-auto">
                       {draftReport.bannedHits.map((hit, idx) => (
@@ -517,7 +597,7 @@ export default function App() {
                   ) : (
                     <ul className="space-y-1 max-h-32 overflow-y-auto">
                       {draftReport.longParagraphs.map((p, idx) => (
-                        <li key={idx} className="text-[11px] bg-amber-50 text-amber-800 rounded p-2">
+                        <li key={idx} className="text-[11px] bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 rounded p-2">
                           第 {p.line} 行（{p.length}字）：{p.preview}
                         </li>
                       ))}
@@ -525,6 +605,7 @@ export default function App() {
                   )}
                 </div>
               </aside>
+              )}
             </div>
           </div>
         )}
@@ -562,13 +643,13 @@ export default function App() {
         )}
       </main>
 
-      {/* 手机端底部 Tab 导航 */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-ink/10 flex justify-around py-1.5 safe-pb z-20">
+      {/* 手机端底部 Tab 导航（使用 Flex 固定布局，避免 iOS WKWebView fixed 重排卡顿） */}
+      <nav className="md:hidden shrink-0 bg-surface border-t border-ink/10 flex justify-around pt-1.5 safe-pb z-20">
         {navItems.map((item) => (
           <button
             key={item.key}
             type="button"
-            onClick={() => setActiveTab(item.key)}
+            onClick={() => handleTabChange(item.key)}
             className={`flex flex-col items-center gap-0.5 px-3 py-1 text-[11px] font-medium ${
               activeTab === item.key ? 'text-accent' : 'text-ink/60'
             }`}

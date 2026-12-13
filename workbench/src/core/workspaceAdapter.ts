@@ -56,8 +56,11 @@ export async function saveSyncConfig(config: SyncConfig): Promise<void> {
   }
 }
 
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
 function openIDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, 1);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -66,8 +69,12 @@ function openIDB(): Promise<IDBDatabase> {
       }
     };
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onerror = () => {
+      cachedDbPromise = null;
+      reject(req.error);
+    };
   });
+  return cachedDbPromise;
 }
 
 async function idbGetAll(): Promise<WorkspaceFile[]> {
@@ -101,13 +108,30 @@ async function idbPut(file: WorkspaceFile): Promise<void> {
   });
 }
 
-async function isPcLocalServerAvailable(): Promise<boolean> {
+let pcServerCache: { available: boolean; checkedAt: number } | null = null;
+const PC_SERVER_CACHE_TTL_MS = 3000;
+
+async function isPcLocalServerAvailable(forceRefresh = false): Promise<boolean> {
   if (Capacitor.isNativePlatform()) return false;
+  if (!forceRefresh && pcServerCache && Date.now() - pcServerCache.checkedAt < PC_SERVER_CACHE_TTL_MS) {
+    return pcServerCache.available;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1200);
   try {
-    const res = await fetch('/api/info', { method: 'GET' });
-    return res.ok;
+    const res = await fetch('/api/info', {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    const ok = res.ok;
+    pcServerCache = { available: ok, checkedAt: Date.now() };
+    return ok;
   } catch {
+    pcServerCache = { available: false, checkedAt: Date.now() };
     return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
