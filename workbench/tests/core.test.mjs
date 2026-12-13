@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   computeSyncDiff,
   createSyncServer,
@@ -115,5 +117,45 @@ test('PC 本地同步服务 HTTP 接口集成测试', async () => {
     assert.equal(badRes.status, 404);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('PC 本地同步服务支持在卷内正文目录新建并重命名章节文件', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-rename-test-'));
+  const server = createSyncServer({ novelRoot: tmpRoot, pin: '5678' });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const putRes = await fetch(`${baseUrl}/api/file`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        path: '第二卷/正文/第01章_旧标题.md',
+        content: '# 第 1 章：旧标题\n\n测试正文',
+      }),
+    });
+    assert.equal(putRes.status, 200);
+    const created = await putRes.json();
+    assert.equal(created.category, 'chapter');
+
+    const renameRes = await fetch(`${baseUrl}/api/file/rename`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fromPath: '第二卷/正文/第01章_旧标题.md',
+        toPath: '第二卷/正文/第01章_新标题.md',
+        content: '# 第 1 章：新标题\n\n测试正文',
+      }),
+    });
+    assert.equal(renameRes.status, 200);
+    const renamed = await renameRes.json();
+    assert.equal(renamed.path, '第二卷/正文/第01章_新标题.md');
+    assert.equal(fs.existsSync(path.join(tmpRoot, '第二卷', '正文', '第01章_旧标题.md')), false);
+    assert.equal(fs.existsSync(path.join(tmpRoot, '第二卷', '正文', '第01章_新标题.md')), true);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

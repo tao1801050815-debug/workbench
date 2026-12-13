@@ -114,6 +114,16 @@ async function idbPut(file: WorkspaceFile): Promise<void> {
   });
 }
 
+async function idbDelete(filePath: string): Promise<void> {
+  const db = await openIDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).delete(filePath);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 let pcServerCache: { available: boolean; checkedAt: number } | null = null;
 const PC_SERVER_CACHE_TTL_MS = 3000;
 
@@ -215,5 +225,61 @@ export const workspaceStorage = {
       }
     }
     return record;
+  },
+
+  async renameFile(fromPath: string, toPath: string, nextContent?: string): Promise<WorkspaceFile> {
+    const normalizedFrom = fromPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    const normalizedTo = toPath.replace(/\\/g, '/').replace(/^\/+/, '');
+
+    if (await isPcLocalServerAvailable()) {
+      const res = await fetch('/api/file/rename', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fromPath: normalizedFrom,
+          toPath: normalizedTo,
+          ...(typeof nextContent === 'string' ? { content: nextContent } : {}),
+        }),
+      });
+      if (!res.ok) {
+        let msg = await res.text();
+        try {
+          const parsed = JSON.parse(msg) as { error?: string };
+          if (parsed.error) msg = parsed.error;
+        } catch {
+          // keep raw
+        }
+        throw new Error(msg || '重命名失败');
+      }
+      return (await res.json()) as WorkspaceFile;
+    }
+
+    const existing = await idbGet(normalizedFrom);
+    if (!existing) {
+      throw new Error('原文件不存在');
+    }
+    if (normalizedFrom !== normalizedTo) {
+      const targetExists = await idbGet(normalizedTo);
+      if (targetExists) {
+        throw new Error('目标文件名已存在，请换一个名称');
+      }
+    }
+
+    const content = typeof nextContent === 'string' ? nextContent : existing.content;
+    const saved = await this.writeFile(normalizedTo, content);
+    if (normalizedFrom !== normalizedTo) {
+      await idbDelete(normalizedFrom);
+      if (Capacitor.isNativePlatform()) {
+        try {
+          await Filesystem.deleteFile({
+            path: `novel2/${normalizedFrom}`,
+            directory: Directory.Documents,
+          });
+        } catch {
+          // 忽略原生旧文件删除失败
+        }
+      }
+    }
+    return saved;
   },
 };

@@ -436,6 +436,43 @@ export function createSyncServer(options = {}) {
         return;
       }
 
+      if (pathname === '/api/file/rename' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const from = resolveSafeNovelPath(body.fromPath, novelRoot);
+        const to = resolveSafeNovelPath(body.toPath, novelRoot);
+        if (!from || !to) {
+          sendJson(res, 400, { error: '原路径或目标路径非法（必须为允许目录下的 .md 文件）' });
+          return;
+        }
+        if (!fs.existsSync(from.abs)) {
+          sendJson(res, 404, { error: '原文件不存在' });
+          return;
+        }
+        if (from.abs !== to.abs && fs.existsSync(to.abs)) {
+          sendJson(res, 409, { error: '目标文件名已存在，请换一个名称' });
+          return;
+        }
+        fs.mkdirSync(path.dirname(to.abs), { recursive: true });
+        if (from.abs !== to.abs) {
+          fs.renameSync(from.abs, to.abs);
+        }
+        if (typeof body.content === 'string') {
+          fs.writeFileSync(to.abs, body.content, 'utf8');
+        }
+        const content = fs.readFileSync(to.abs, 'utf8');
+        const stat = fs.statSync(to.abs);
+        sendJson(res, 200, {
+          path: to.normalized,
+          name: path.basename(to.abs),
+          category: inferCategory(to.normalized),
+          sha256: sha256(content),
+          updatedAt: Math.floor(stat.mtimeMs),
+          size: Buffer.byteLength(content, 'utf8'),
+          content,
+        });
+        return;
+      }
+
       if (pathname === '/api/sync/diff' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const mobileFiles = Array.isArray(body.files) ? body.files : [];

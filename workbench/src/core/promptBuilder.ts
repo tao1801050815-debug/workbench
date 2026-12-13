@@ -5,7 +5,7 @@ import type { ChapterOutlineItem, CharacterCard } from './types';
  */
 export function parseCharactersFromMasterBible(markdown: string): CharacterCard[] {
   const cards: CharacterCard[] = [];
-  const sectionRegex = /^### \d+\.\s+(.+?)\n([\s\S]*?)(?=\n### \d+\.|\n---|\n## )/gm;
+  const sectionRegex = /^### \d+\.\s+(.+?)\n([\s\S]*?)(?=\n### \d+\.|\n---|\n## |$)/gm;
   let match: RegExpExecArray | null;
 
   while ((match = sectionRegex.exec(markdown)) !== null) {

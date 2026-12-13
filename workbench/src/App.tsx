@@ -4,19 +4,40 @@ import {
   BookOpen,
   CheckCircle2,
   FileEdit,
+  FileText,
+  FolderPlus,
   ListChecks,
   Monitor,
   Moon,
+  Pencil,
   Plus,
   RefreshCw,
   Save,
   Sparkles,
   Sun,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import type { ChapterOutlineItem, CharacterCard, SyncConfig, WorkspaceFile, WorkspaceFileMeta } from './core/types';
 import { checkDraftText } from './core/draftChecker';
 import { parseChaptersFromOutline, parseCharactersFromMasterBible } from './core/promptBuilder';
+import {
+  appendCharacterToMasterBible,
+  buildChapterOutlineTemplate,
+  buildChapterPath,
+  buildSettingDocPath,
+  buildSettingDocTemplate,
+  buildSingleChapterOutlineBlock,
+  buildVolumeOutlineTemplate,
+  extractVolumeList,
+  normalizeVolumeDirName,
+  sanitizeFileNamePart,
+  suggestNextVolumeName,
+  updateChapterHeadingInContent,
+  updateChapterTitleInOutline,
+  type NewCharacterInput,
+  type SettingDocKind,
+} from './core/novelHelpers';
 import {
   applyThemeMode,
   getInitialThemeMode,
@@ -29,6 +50,13 @@ import {
 import { DEFAULT_SYNC_CONFIG, loadSyncConfig, workspaceStorage } from './core/workspaceAdapter';
 import { PromptPanel } from './components/PromptPanel';
 import { SyncPanel } from './components/SyncPanel';
+import {
+  NewChapterModal,
+  NewCharacterModal,
+  NewSettingDocModal,
+  NewVolumeModal,
+  RenameModal,
+} from './components/CreatorModals';
 
 type TabKey = 'settings' | 'outline' | 'write' | 'prompt' | 'sync';
 
@@ -38,6 +66,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('outline');
   const [storageMode, setStorageMode] = useState<'pc-disk' | 'mobile-offline'>('pc-disk');
   const [fileMetas, setFileMetas] = useState<WorkspaceFileMeta[]>([]);
+  const [selectedVolume, setSelectedVolume] = useState<string>('第一卷');
   const [masterBible, setMasterBible] = useState<WorkspaceFile | null>(null);
   const [volumeOutline, setVolumeOutline] = useState<WorkspaceFile | null>(null);
   const [chapterOutlineFile, setChapterOutlineFile] = useState<WorkspaceFile | null>(null);
@@ -52,21 +81,48 @@ export default function App() {
   const [syncConfig, setSyncConfig] = useState<SyncConfig>(DEFAULT_SYNC_CONFIG);
   const [themeMode, setThemeMode] = useState<ThemeMode>(getInitialThemeMode);
 
+  // 弹窗状态
+  const [showNewVolumeModal, setShowNewVolumeModal] = useState(false);
+  const [showNewChapterModal, setShowNewChapterModal] = useState(false);
+  const [showNewCharacterModal, setShowNewCharacterModal] = useState(false);
+  const [showNewSettingModal, setShowNewSettingModal] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<
+    | { kind: 'chapter'; chapterNumber: number; currentTitle: string; filePath?: string }
+    | { kind: 'file'; filePath: string }
+    | null
+  >(null);
+
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
   const editingPathRef = useRef<string | null>(null);
+  const selectedVolumeRef = useRef<string>(selectedVolume);
   editingPathRef.current = editingFile?.path ?? null;
+  selectedVolumeRef.current = selectedVolume;
 
-  const refreshWorkspace = useCallback(async () => {
+  const refreshWorkspace = useCallback(async (overrideVolume?: string) => {
     const { mode, files } = await workspaceStorage.listFiles();
     setStorageMode(mode);
     setFileMetas(files);
 
+    const availableVolumes = extractVolumeList(files);
+    const targetVolume =
+      overrideVolume && availableVolumes.includes(overrideVolume)
+        ? overrideVolume
+        : availableVolumes.includes(selectedVolumeRef.current)
+          ? selectedVolumeRef.current
+          : availableVolumes[0];
+
+    setSelectedVolume(targetVolume);
+    selectedVolumeRef.current = targetVolume;
+
     const bibleMeta = files.find((f) => f.path === '设定/总设定集.md');
-    const volMeta = files.find((f) => f.path === '第一卷/卷纲.md');
-    const chapMeta = files.find((f) => f.path.startsWith('第一卷/细纲_'));
+    const volMeta = files.find((f) => f.path === `${targetVolume}/卷纲.md`);
+    const chapMeta =
+      files.find((f) => f.path.startsWith(`${targetVolume}/细纲`)) ??
+      files.find((f) => f.path.startsWith(`${targetVolume}/`) && f.name.includes('细纲'));
     const firstChapter = !editingPathRef.current
-      ? files.find((f) => f.category === 'chapter')
+      ? files.find((f) => f.path.startsWith(`${targetVolume}/正文/`)) ??
+        files.find((f) => f.category === 'chapter')
       : undefined;
 
     const [bibleFile, volFile, chapFile, firstChapFile] = await Promise.all([
@@ -76,9 +132,9 @@ export default function App() {
       firstChapter ? workspaceStorage.readFile(firstChapter.path) : Promise.resolve(null),
     ]);
 
-    if (bibleFile) setMasterBible(bibleFile);
-    if (volFile) setVolumeOutline(volFile);
-    if (chapFile) setChapterOutlineFile(chapFile);
+    setMasterBible(bibleFile);
+    setVolumeOutline(volFile);
+    setChapterOutlineFile(chapFile);
 
     if (firstChapFile && !editingPathRef.current) {
       setEditingFile(firstChapFile);
@@ -128,6 +184,13 @@ export default function App() {
     mainRef.current?.scrollTo({ top: 0 });
   }, []);
 
+  const volumes = useMemo(() => extractVolumeList(fileMetas), [fileMetas]);
+
+  const settingDocs = useMemo(
+    () => fileMetas.filter((f) => f.category === 'setting' && f.path !== '设定/总设定集.md'),
+    [fileMetas],
+  );
+
   const characters: CharacterCard[] = useMemo(
     () => (masterBible ? parseCharactersFromMasterBible(masterBible.content) : []),
     [masterBible],
@@ -139,8 +202,31 @@ export default function App() {
   );
 
   const chapterFiles = useMemo(
-    () => fileMetas.filter((f) => f.category === 'chapter'),
-    [fileMetas],
+    () =>
+      fileMetas.filter(
+        (f) =>
+          f.path.startsWith(`${selectedVolume}/正文/`) ||
+          (selectedVolume === '第一卷' && f.path.startsWith('正文/')),
+      ),
+    [fileMetas, selectedVolume],
+  );
+
+  const nextSuggestedChapterNum = useMemo(() => {
+    const nums = chapters.map((c) => c.chapterNumber);
+    for (const f of chapterFiles) {
+      const m = f.name.match(/第(\d+)章/);
+      if (m) nums.push(Number(m[1]));
+    }
+    return nums.length > 0 ? Math.max(...nums) + 1 : 1;
+  }, [chapters, chapterFiles]);
+
+  const handleSelectVolume = useCallback(
+    async (vol: string) => {
+      setSelectedVolume(vol);
+      selectedVolumeRef.current = vol;
+      await refreshWorkspace(vol);
+    },
+    [refreshWorkspace],
   );
 
   const deferredEditorContent = useDeferredValue(editorContent);
@@ -158,19 +244,9 @@ export default function App() {
     setActiveTab('write');
   };
 
-  const currentVolumeDir = useMemo(() => {
-    const sourcePath = chapterOutlineFile?.path || volumeOutline?.path || '第一卷/卷纲.md';
-    const firstSegment = sourcePath.split('/')[0];
-    return /^第[一二三四五六七八九十\d]+卷$/.test(firstSegment) ? firstSegment : '第一卷';
-  }, [chapterOutlineFile, volumeOutline]);
-
   const buildChapterFilePath = useCallback(
-    (num: number, title: string) => {
-      const padded = String(num).padStart(2, '0');
-      const safeTitle = title.replace(/[\\/:*?"<>|]/g, '').slice(0, 24) || '未命名';
-      return `${currentVolumeDir}/正文/第${padded}章_${safeTitle}.md`;
-    },
-    [currentVolumeDir],
+    (num: number, title: string) => buildChapterPath(selectedVolume, num, title),
+    [selectedVolume],
   );
 
   const handleCreateChapter = async (num: number, title: string) => {
@@ -180,8 +256,137 @@ export default function App() {
     setEditingFile(saved);
     setEditorContent(saved.content);
     setDirty(false);
-    await refreshWorkspace();
+    await refreshWorkspace(selectedVolume);
     setActiveTab('write');
+  };
+
+  const handleCreateVolume = async (data: { volumeName: string; subtitle: string; summary: string }) => {
+    const normalized = normalizeVolumeDirName(data.volumeName);
+    if (!normalized) {
+      throw new Error('卷名格式需为「第一卷 / 第二卷 / 第3卷」或纯数字');
+    }
+    if (volumes.includes(normalized)) {
+      throw new Error(`${normalized} 已存在，请换一个卷名`);
+    }
+    const volOutlineContent = buildVolumeOutlineTemplate(normalized, data.subtitle, data.summary);
+    const chapOutlineContent = buildChapterOutlineTemplate(normalized);
+    await workspaceStorage.writeFile(`${normalized}/卷纲.md`, volOutlineContent);
+    await workspaceStorage.writeFile(`${normalized}/细纲.md`, chapOutlineContent);
+    await refreshWorkspace(normalized);
+    setActiveTab('outline');
+  };
+
+  const handleManualAddChapter = async (data: {
+    chapterNumber: number;
+    title: string;
+    mainEvent: string;
+    addToOutline: boolean;
+    createDraftFile: boolean;
+  }) => {
+    if (data.addToOutline) {
+      const outlinePath = chapterOutlineFile?.path || `${selectedVolume}/细纲.md`;
+      const existingOutline = chapterOutlineFile?.content || `# ${selectedVolume}分章细纲\n`;
+      const block = buildSingleChapterOutlineBlock({
+        chapterNumber: data.chapterNumber,
+        title: data.title,
+        mainEvent: data.mainEvent,
+      });
+      await workspaceStorage.writeFile(outlinePath, `${existingOutline.trim()}\n\n${block}\n`);
+    }
+
+    if (data.createDraftFile) {
+      const targetPath = buildChapterFilePath(data.chapterNumber, data.title);
+      const initial = `# 第 ${data.chapterNumber} 章：${data.title}\n\n`;
+      const saved = await workspaceStorage.writeFile(targetPath, initial);
+      setEditingFile(saved);
+      setEditorContent(saved.content);
+      setDirty(false);
+      await refreshWorkspace(selectedVolume);
+      setActiveTab('write');
+    } else {
+      await refreshWorkspace(selectedVolume);
+    }
+  };
+
+  const handleAddCharacter = async (data: NewCharacterInput) => {
+    const biblePath = '设定/总设定集.md';
+    const currentText = masterBible?.content || '';
+    const updated = appendCharacterToMasterBible(currentText, data);
+    await workspaceStorage.writeFile(biblePath, updated);
+    await refreshWorkspace(selectedVolume);
+    setShowRawBible(false);
+  };
+
+  const handleAddSettingDoc = async (data: { kind: SettingDocKind; title: string; summary: string }) => {
+    const targetPath = buildSettingDocPath(data.kind, data.title);
+    const template = buildSettingDocTemplate(data.kind, data.title, data.summary);
+    const saved = await workspaceStorage.writeFile(targetPath, template);
+    setEditingFile(saved);
+    setEditorContent(saved.content);
+    setDirty(false);
+    await refreshWorkspace(selectedVolume);
+    setActiveTab('write');
+  };
+
+  const handleConfirmRename = async (nextName: string) => {
+    if (!renameTarget) return;
+
+    if (renameTarget.kind === 'chapter') {
+      const { chapterNumber, filePath } = renameTarget;
+      // 1. 若有正文文件，同步重命名文件并更新正文首行标题
+      if (filePath) {
+        const dir = filePath.split('/')[0];
+        const volumeDir = /^第[一二三四五六七八九十\d]+卷$/.test(dir) ? dir : selectedVolume;
+        const nextPath = buildChapterPath(volumeDir, chapterNumber, nextName);
+        const existingFile =
+          editingFile?.path === filePath
+            ? { ...editingFile, content: editorContent }
+            : await workspaceStorage.readFile(filePath);
+        const updatedContent = existingFile
+          ? updateChapterHeadingInContent(existingFile.content, chapterNumber, nextName)
+          : undefined;
+        const renamed = await workspaceStorage.renameFile(filePath, nextPath, updatedContent);
+        if (editingFile?.path === filePath) {
+          setEditingFile(renamed);
+          setEditorContent(renamed.content);
+          setDirty(false);
+        }
+      }
+
+      // 2. 若当前卷细纲中有该章，同步更新细纲标题
+      if (chapterOutlineFile) {
+        const nextOutline = updateChapterTitleInOutline(
+          chapterOutlineFile.content,
+          chapterNumber,
+          nextName,
+        );
+        if (nextOutline !== chapterOutlineFile.content) {
+          await workspaceStorage.writeFile(chapterOutlineFile.path, nextOutline);
+        }
+      }
+
+      await refreshWorkspace(selectedVolume);
+      return;
+    }
+
+    // 通用文件重命名（保留原目录与 .md 后缀）
+    const oldPath = renameTarget.filePath;
+    const parts = oldPath.split('/');
+    const dirPrefix = parts.length > 1 ? `${parts.slice(0, -1).join('/')}/` : '';
+    const cleaned = sanitizeFileNamePart(nextName.replace(/\.md$/i, ''), 48);
+    if (!cleaned) throw new Error('文件名包含无效字符或为空');
+    const nextPath = `${dirPrefix}${cleaned}.md`;
+
+    const contentOverride = editingFile?.path === oldPath ? editorContent : undefined;
+    const renamed = await workspaceStorage.renameFile(oldPath, nextPath, contentOverride);
+    if (editingFile?.path === oldPath) {
+      setEditingFile(renamed);
+      setEditorContent(renamed.content);
+      setDirty(false);
+      setSaveTip('已重命名');
+      setTimeout(() => setSaveTip(''), 2000);
+    }
+    await refreshWorkspace(selectedVolume);
   };
 
   const handleSaveCurrent = async () => {
@@ -333,9 +538,25 @@ export default function App() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-bold text-ink">设定集与人物书</h2>
-                <p className="text-sm text-ink/60 mt-0.5">自动解析自 设定/总设定集.md（含知情边界与反差内核）</p>
+                <p className="text-sm text-ink/60 mt-0.5">自动解析自 设定/总设定集.md，支持随时新增角色与环境设定</p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowNewCharacterModal(true)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-sea px-3 py-1.5 text-xs font-medium text-white hover:bg-sea/90"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>新增角色</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowNewSettingModal(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-sea text-sea bg-surface px-3 py-1.5 text-xs font-medium hover:bg-sea/5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>新增环境/设定</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowRawBible((v) => !v)}
@@ -391,34 +612,131 @@ export default function App() {
                 ))}
               </div>
             )}
+
+            {/* 独立环境 / 世界观 / 扩展设定文档 */}
+            <div className="pt-2 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-ink">
+                  环境与扩展设定文档 ({settingDocs.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowNewSettingModal(true)}
+                  className="text-xs font-medium text-sea hover:underline"
+                >
+                  + 新建设定文档
+                </button>
+              </div>
+              {settingDocs.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-ink/15 bg-surface/60 p-4 text-xs text-ink/55">
+                  还没有独立环境/世界观设定文档，点击右上角「新增环境/设定」即可在 设定/ 目录创建。
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {settingDocs.map((doc) => (
+                    <div
+                      key={doc.path}
+                      className="ios-card rounded-xl border border-ink/10 bg-surface p-3.5 flex items-center justify-between gap-2"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleOpenFile(doc.path)}
+                        className="flex items-center gap-2 min-w-0 text-left flex-1"
+                      >
+                        <FileText className="w-4 h-4 text-sea shrink-0" />
+                        <span className="text-sm font-medium text-ink truncate">
+                          {doc.name.replace(/\.md$/i, '')}
+                        </span>
+                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setRenameTarget({ kind: 'file', filePath: doc.path })}
+                          className="rounded-md border border-ink/15 px-2 py-1 text-[11px] text-ink/70 hover:border-sea hover:text-sea"
+                        >
+                          改名
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenFile(doc.path)}
+                          className="rounded-md bg-sea/10 px-2 py-1 text-[11px] font-medium text-sea"
+                        >
+                          编辑
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
         {/* 2. 卷纲 & 细纲看板 */}
         {activeTab === 'outline' && (
-          <div className="space-y-6 max-w-4xl mx-auto pb-12">
+          <div className="space-y-5 max-w-4xl mx-auto pb-12">
+            {/* 卷切换与新增操作栏 */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-xl font-bold text-ink">第一卷 · 细纲看板</h2>
+                <h2 className="text-xl font-bold text-ink">{selectedVolume} · 细纲看板</h2>
                 <p className="text-sm text-ink/60 mt-0.5">
-                  已规划 {chapters.length} 章，已完成正文 {chapterFiles.length} 篇
+                  已规划 {chapters.length} 章，本卷正文 {chapterFiles.length} 篇（保存于 {selectedVolume}/正文/）
                 </p>
               </div>
-              {volumeOutline && (
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => handleOpenFile(volumeOutline.path)}
-                  className="rounded-lg border border-ink/15 bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-paper"
+                  onClick={() => setShowNewChapterModal(true)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-sea px-3 py-1.5 text-xs font-medium text-white hover:bg-sea/90"
                 >
-                  打开全卷总纲
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>手动添加新章节</span>
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={() => setShowNewVolumeModal(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-sea text-sea bg-surface px-3 py-1.5 text-xs font-medium hover:bg-sea/5"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" />
+                  <span>新增卷</span>
+                </button>
+                {volumeOutline && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenFile(volumeOutline.path)}
+                    className="rounded-lg border border-ink/15 bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-paper"
+                  >
+                    打开本卷总纲
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 卷选择芯片栏 */}
+            <div className="flex items-center gap-2 overflow-x-auto ios-scroll-x pb-1">
+              <span className="text-xs font-medium text-ink/55 shrink-0">当前卷：</span>
+              {volumes.map((vol) => (
+                <button
+                  key={vol}
+                  type="button"
+                  onClick={() => handleSelectVolume(vol)}
+                  className={`shrink-0 rounded-full px-3.5 py-1 text-xs font-medium border transition ${
+                    selectedVolume === vol
+                      ? 'bg-sea text-white border-sea'
+                      : 'bg-surface text-ink/75 border-ink/15 hover:border-sea/50'
+                  }`}
+                >
+                  {vol}
+                </button>
+              ))}
             </div>
 
             <div className="grid grid-cols-1 gap-4">
               {chapters.map((ch) => {
                 const padded = String(ch.chapterNumber).padStart(2, '0');
-                const existing = chapterFiles.find((f) => f.path.includes(`第${padded}章`));
+                const existing = chapterFiles.find(
+                  (f) => f.name.startsWith(`第${padded}章`) || f.name.startsWith(`第${ch.chapterNumber}章`),
+                );
                 return (
                   <div
                     key={ch.chapterNumber}
@@ -431,7 +749,22 @@ export default function App() {
                         </h3>
                         <p className="text-xs text-ink/55 mt-0.5">{ch.timeAndWords}</p>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRenameTarget({
+                              kind: 'chapter',
+                              chapterNumber: ch.chapterNumber,
+                              currentTitle: ch.title,
+                              filePath: existing?.path,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-ink/15 bg-paper text-ink/75 px-2.5 py-1.5 text-xs font-medium hover:border-sea hover:text-sea"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>改名</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -487,6 +820,48 @@ export default function App() {
                 );
               })}
             </div>
+
+            {/* 本卷已有正文文件快捷区（含自由新建章节，支持改名） */}
+            {chapterFiles.length > 0 && (
+              <div className="pt-2 space-y-2.5">
+                <h3 className="text-sm font-bold text-ink">
+                  {selectedVolume} 正文文件（{chapterFiles.length} 篇）
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {chapterFiles.map((cf) => (
+                    <div
+                      key={cf.path}
+                      className="ios-card rounded-xl border border-ink/10 bg-surface px-3.5 py-2.5 flex items-center justify-between gap-2"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleOpenFile(cf.path)}
+                        className="text-xs font-medium text-ink truncate text-left flex-1 hover:text-sea"
+                        title={cf.path}
+                      >
+                        {cf.name.replace(/\.md$/i, '')}
+                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setRenameTarget({ kind: 'file', filePath: cf.path })}
+                          className="rounded border border-ink/15 px-2 py-1 text-[11px] text-ink/70 hover:border-sea hover:text-sea"
+                        >
+                          改名
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenFile(cf.path)}
+                          className="rounded bg-sea/10 px-2 py-1 text-[11px] font-medium text-sea"
+                        >
+                          打开
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -513,15 +888,28 @@ export default function App() {
                 {saveTip && <span className="text-xs text-sea font-medium">{saveTip}</span>}
               </div>
 
-              <button
-                type="button"
-                disabled={!editingFile}
-                onClick={handleSaveCurrent}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sea px-3.5 py-1.5 text-xs font-medium text-white hover:bg-sea/90 disabled:opacity-40"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>保存</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!editingFile}
+                  onClick={() =>
+                    editingFile && setRenameTarget({ kind: 'file', filePath: editingFile.path })
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-ink/15 bg-paper px-3 py-1.5 text-xs font-medium text-ink hover:border-sea disabled:opacity-40"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>重命名</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!editingFile}
+                  onClick={handleSaveCurrent}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-sea px-3.5 py-1.5 text-xs font-medium text-white hover:bg-sea/90 disabled:opacity-40"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>保存</span>
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 flex-1 min-h-[420px]">
@@ -672,6 +1060,58 @@ export default function App() {
           </button>
         ))}
       </nav>
+
+      {/* 创作管理弹窗 */}
+      {showNewVolumeModal && (
+        <NewVolumeModal
+          suggestedName={suggestNextVolumeName(volumes)}
+          onClose={() => setShowNewVolumeModal(false)}
+          onSubmit={handleCreateVolume}
+        />
+      )}
+
+      {showNewChapterModal && (
+        <NewChapterModal
+          volumeDir={selectedVolume}
+          suggestedNumber={nextSuggestedChapterNum}
+          onClose={() => setShowNewChapterModal(false)}
+          onSubmit={handleManualAddChapter}
+        />
+      )}
+
+      {showNewCharacterModal && (
+        <NewCharacterModal
+          onClose={() => setShowNewCharacterModal(false)}
+          onSubmit={handleAddCharacter}
+        />
+      )}
+
+      {showNewSettingModal && (
+        <NewSettingDocModal
+          onClose={() => setShowNewSettingModal(false)}
+          onSubmit={handleAddSettingDoc}
+        />
+      )}
+
+      {renameTarget && (
+        <RenameModal
+          title={renameTarget.kind === 'chapter' ? `修改第 ${renameTarget.chapterNumber} 章名称` : '重命名文档'}
+          subtitle={
+            renameTarget.kind === 'chapter'
+              ? '将同步更新章节细纲标题与正文 .md 文件名及首行标题'
+              : `当前路径：${renameTarget.filePath}（将保留所在目录与 .md 后缀）`
+          }
+          label={renameTarget.kind === 'chapter' ? '新章节标题' : '新文件名（无需输入 .md）'}
+          initialValue={
+            renameTarget.kind === 'chapter'
+              ? renameTarget.currentTitle
+              : (renameTarget.filePath.split('/').pop() || '').replace(/\.md$/i, '')
+          }
+          placeholder="输入新的名称..."
+          onClose={() => setRenameTarget(null)}
+          onSubmit={handleConfirmRename}
+        />
+      )}
     </div>
   );
 }
