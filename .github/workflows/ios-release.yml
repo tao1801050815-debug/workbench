@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version_bump:
-        description: '可选版本号覆盖 (例如 1.0.1，留空则读取 package.json)'
+        description: '可选版本号覆盖 (例如 0.10.1，留空则读取 package.json)'
         required: false
         default: ''
   push:
@@ -20,11 +20,31 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+
+      - name: Resolve Version
+        id: ver
+        working-directory: workbench
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          VERSION="${{ github.event.inputs.version_bump }}"
+          if [ -z "$VERSION" ]; then
+            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+              VERSION="${GITHUB_REF_NAME#v}"
+            else
+              VERSION="$PKG_VER"
+            fi
+          fi
+          BUILD_NUM="${GITHUB_RUN_NUMBER:-1}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build_number=$BUILD_NUM" >> "$GITHUB_OUTPUT"
+          echo "Resolved version=$VERSION build=$BUILD_NUM"
 
       - name: Install & Build Web Assets
         working-directory: workbench
@@ -40,7 +60,7 @@ jobs:
           fi
           npx cap sync ios
 
-      - name: Configure iOS Local Network Permissions in Info.plist
+      - name: Configure iOS Info.plist, Version & AppIcon
         working-directory: workbench
         run: |
           PLIST="ios/App/App/Info.plist"
@@ -49,6 +69,16 @@ jobs:
           /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" "$PLIST" 2>/dev/null || true
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 幸存者工作台" "$PLIST" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 幸存者工作台" "$PLIST"
+
+          # 同步 1024x1024 应用图标到 Xcode AppIcon
+          ICON_DIR="ios/App/App/Assets.xcassets/AppIcon.appiconset"
+          if [ -f "public/icon.png" ] && [ -d "$ICON_DIR" ]; then
+            for f in "$ICON_DIR"/*.png; do
+              [ -f "$f" ] && cp "public/icon.png" "$f"
+            done
+          fi
 
       - name: Archive Unsigned iOS App
         working-directory: workbench
@@ -60,6 +90,8 @@ jobs:
             -sdk iphoneos \
             -archivePath build/App.xcarchive \
             archive \
+            MARKETING_VERSION="${{ steps.ver.outputs.version }}" \
+            CURRENT_PROJECT_VERSION="${{ steps.ver.outputs.build_number }}" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
@@ -68,30 +100,33 @@ jobs:
         id: pack
         working-directory: workbench
         run: |
-          PKG_VER=$(node -p "require('./package.json').version")
-          VERSION="${{ github.event.inputs.version_bump }}"
-          if [ -z "$VERSION" ]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-            if [ "$VERSION" = "${GITHUB_REF_NAME}" ] || [ -z "$VERSION" ]; then
-              VERSION="$PKG_VER"
-            fi
-          fi
+          VERSION="${{ steps.ver.outputs.version }}"
+          APP_PATH="build/App.xcarchive/Products/Applications/App.app"
+          # 确保包内 Info.plist 版本号与软件源 JSON 严格一致，避免 AltStore/轻松签误判版本
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${APP_PATH}/Info.plist" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string ${VERSION}" "${APP_PATH}/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ steps.ver.outputs.build_number }}" "${APP_PATH}/Info.plist" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${{ steps.ver.outputs.build_number }}" "${APP_PATH}/Info.plist"
+
+          rm -rf build/Payload
           mkdir -p build/Payload
-          cp -r build/App.xcarchive/Products/Applications/App.app build/Payload/App.app
+          cp -a "${APP_PATH}" build/Payload/App.app
           IPA_NAME="SurvivorWorkbench-v${VERSION}-unsigned.ipa"
+          rm -f "build/${IPA_NAME}"
           (cd build && zip -qr "$IPA_NAME" Payload)
           IPA_SIZE=$(stat -f%z "build/$IPA_NAME")
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "ipa_name=$IPA_NAME" >> "$GITHUB_OUTPUT"
           echo "ipa_path=workbench/build/$IPA_NAME" >> "$GITHUB_OUTPUT"
           echo "ipa_size=$IPA_SIZE" >> "$GITHUB_OUTPUT"
+          echo "Packaged ${IPA_NAME} (${IPA_SIZE} bytes)"
 
       - name: Create GitHub Release with Unsigned .ipa
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.pack.outputs.version }}
-          name: 幸存者工作台 v${{ steps.pack.outputs.version }}
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: 幸存者工作台 v${{ steps.ver.outputs.version }}
           files: ${{ steps.pack.outputs.ipa_path }}
+          fail_on_unmatched_files: true
           body: |
             未签名 iOS 安装包（供 AltStore / SideStore / 轻松签重签安装）。
             - 支持设定集与人物书、卷纲细纲、Gemini 网页端一键打包、正文体检与 GitHub/局域网 WiFi 同步。
@@ -99,18 +134,26 @@ jobs:
       - name: Update AltStore & ESign Source JSONs
         working-directory: workbench
         env:
-          APP_VERSION: ${{ steps.pack.outputs.version }}
+          APP_VERSION: ${{ steps.ver.outputs.version }}
           IPA_SIZE: ${{ steps.pack.outputs.ipa_size }}
-          IPA_DOWNLOAD_URL: https://github.com/${{ github.repository }}/releases/download/v${{ steps.pack.outputs.version }}/${{ steps.pack.outputs.ipa_name }}
+          IPA_DOWNLOAD_URL: https://github.com/${{ github.repository }}/releases/download/v${{ steps.ver.outputs.version }}/${{ steps.pack.outputs.ipa_name }}
         run: |
           node scripts/generate_sources.mjs
 
-      - name: Commit Updated Source JSONs
+      - name: Commit & Push Updated Source JSONs to main
         run: |
+          cp sources/altstore-source.json /tmp/altstore-source.json
+          cp sources/esign-source.json /tmp/esign-source.json
+          git reset --hard
+          git fetch origin main
+          git checkout -B main origin/main
+          mkdir -p sources
+          cp /tmp/altstore-source.json sources/altstore-source.json
+          cp /tmp/esign-source.json sources/esign-source.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add sources/altstore-source.json sources/esign-source.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(ios): update self-sign sources for v${{ steps.pack.outputs.version }}"
-            git push
+            git commit -m "chore(ios): update self-sign sources for v${{ steps.ver.outputs.version }}"
+            git push origin main
           fi

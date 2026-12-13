@@ -91,7 +91,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   const downloadUrl =
     process.env.IPA_DOWNLOAD_URL ||
     `https://github.com/${repoSlug}/releases/download/v${version}/SurvivorWorkbench-v${version}-unsigned.ipa`;
-  const releaseDateIso = new Date().toISOString();
+  const releaseDateIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 
   const { altstoreSource, esignSource } = buildSourceDocuments({
     version,
