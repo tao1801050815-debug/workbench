@@ -5,6 +5,7 @@
 :root {
   --color-paper: 250 248 245;
   --color-surface: 255 255 255;
+  --color-sidebar: 243 241 236;
   --color-ink: 31 35 40;
   --color-sea: 43 84 126;
   --color-accent: 200 75 49;
@@ -13,9 +14,10 @@
 
 .dark {
   --color-paper: 18 20 24;
-  --color-surface: 27 31 38;
+  --color-surface: 25 29 35;
+  --color-sidebar: 21 24 30;
   --color-ink: 230 233 239;
-  --color-sea: 96 154 214;
+  --color-sea: 108 164 222;
   --color-accent: 232 114 89;
   color-scheme: dark;
 }
@@ -43,6 +45,10 @@
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
   }
+}
+
+.font-serif-novel {
+  font-family: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "SimSun", Georgia, serif;
 }
 
 .ios-scroll {

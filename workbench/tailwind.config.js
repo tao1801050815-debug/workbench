@@ -8,6 +8,7 @@ export default {
         ink: 'rgb(var(--color-ink) / <alpha-value>)',
         paper: 'rgb(var(--color-paper) / <alpha-value>)',
         surface: 'rgb(var(--color-surface) / <alpha-value>)',
+        sidebar: 'rgb(var(--color-sidebar) / <alpha-value>)',
         accent: 'rgb(var(--color-accent) / <alpha-value>)',
         sea: 'rgb(var(--color-sea) / <alpha-value>)',
       },
