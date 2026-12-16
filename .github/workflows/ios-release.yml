@@ -48,6 +48,8 @@ jobs:
 
       - name: Install & Build Web Assets
         working-directory: workbench
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: |
           npm ci
           npm run build

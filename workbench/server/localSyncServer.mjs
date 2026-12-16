@@ -47,11 +47,11 @@ function generatePinCode() {
   return String(Math.floor(1000 + Math.random() * 9000));
 }
 
-function loadOrCreatePersistedPin() {
+function loadOrCreatePersistedPin(stateFile = SYNC_STATE_FILE) {
   if (process.env.WORKBENCH_PIN) return process.env.WORKBENCH_PIN;
   try {
-    if (fs.existsSync(SYNC_STATE_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(SYNC_STATE_FILE, 'utf8'));
+    if (fs.existsSync(stateFile)) {
+      const parsed = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
       if (parsed && typeof parsed.pin === 'string' && /^\d{4,8}$/.test(parsed.pin)) {
         return parsed.pin;
       }
@@ -60,13 +60,14 @@ function loadOrCreatePersistedPin() {
     // 读取失败则重新生成
   }
   const nextPin = generatePinCode();
-  savePersistedPin(nextPin);
+  savePersistedPin(nextPin, stateFile);
   return nextPin;
 }
 
-function savePersistedPin(pin) {
+function savePersistedPin(pin, stateFile = SYNC_STATE_FILE) {
   try {
-    fs.writeFileSync(SYNC_STATE_FILE, JSON.stringify({ pin, updatedAt: Date.now() }, null, 2), 'utf8');
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    fs.writeFileSync(stateFile, JSON.stringify({ pin, updatedAt: Date.now() }, null, 2), 'utf8');
   } catch {
     // 忽略只读环境写入失败
   }
@@ -309,7 +310,11 @@ const MIME_MAP = {
 
 export function createSyncServer(options = {}) {
   const novelRoot = options.novelRoot ? path.resolve(options.novelRoot) : DEFAULT_NOVEL_ROOT;
-  let currentPin = options.pin ?? loadOrCreatePersistedPin();
+  const serveDist = options.serveDist ?? SERVE_DIST;
+  const distDir = options.distDir ? path.resolve(options.distDir) : DIST_DIR;
+  const stateFile = options.stateFile ? path.resolve(options.stateFile) : SYNC_STATE_FILE;
+  const advertisedPort = options.port ?? PORT;
+  let currentPin = options.pin ?? loadOrCreatePersistedPin(stateFile);
   const recentPeers = new Map();
 
   function recordPeer(clientIp, userAgent) {
@@ -361,14 +366,15 @@ export function createSyncServer(options = {}) {
 
     try {
       if (pathname === '/api/info' && req.method === 'GET') {
-        const allLanUrls = listLanInterfaces(os.networkInterfaces(), PORT);
+        const activePort = Number(req.socket?.localPort) || advertisedPort;
+        const allLanUrls = listLanInterfaces(os.networkInterfaces(), activePort);
         const lanIp = allLanUrls[0]?.ip || '127.0.0.1';
         sendJson(res, 200, {
           name: 'survivor-workbench-sync',
           hostname: os.hostname(),
           lanIp,
-          port: PORT,
-          lanUrl: `http://${lanIp}:${PORT}`,
+          port: activePort,
+          lanUrl: `http://${lanIp}:${activePort}`,
           allLanUrls,
           clientIp,
           recentPeers: getRecentPeers(),
@@ -384,7 +390,7 @@ export function createSyncServer(options = {}) {
           return;
         }
         currentPin = generatePinCode();
-        savePersistedPin(currentPin);
+        savePersistedPin(currentPin, stateFile);
         sendJson(res, 200, { pin: currentPin });
         return;
       }
@@ -481,16 +487,16 @@ export function createSyncServer(options = {}) {
         return;
       }
 
-      if (SERVE_DIST && fs.existsSync(DIST_DIR)) {
+      if (serveDist && fs.existsSync(distDir)) {
         const target = pathname === '/' ? '/index.html' : pathname;
-        const fileAbs = path.resolve(DIST_DIR, `.${target}`);
-        if (fileAbs.startsWith(DIST_DIR) && fs.existsSync(fileAbs) && fs.statSync(fileAbs).isFile()) {
+        const fileAbs = path.resolve(distDir, `.${target}`);
+        if (fileAbs.startsWith(distDir) && fs.existsSync(fileAbs) && fs.statSync(fileAbs).isFile()) {
           const ext = path.extname(fileAbs);
           res.writeHead(200, { 'Content-Type': MIME_MAP[ext] || 'application/octet-stream' });
           fs.createReadStream(fileAbs).pipe(res);
           return;
         }
-        const indexHtml = path.join(DIST_DIR, 'index.html');
+        const indexHtml = path.join(distDir, 'index.html');
         if (fs.existsSync(indexHtml)) {
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
           fs.createReadStream(indexHtml).pipe(res);

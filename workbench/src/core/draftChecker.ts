@@ -72,15 +72,62 @@ export function checkDraftText(
   };
 }
 
+function isDialogueLine(line: string): boolean {
+  if (!line) return false;
+  return line.startsWith('「') || line.startsWith('『');
+}
+
 /**
- * 清理从 Gemini 网页端复制回来的正文（剥离常见开场/收尾说明语或代码块围栏）。
+ * 轻小说一键齐整排版（与 format_novel.ps1 规则完全一致）：
+ * - 清理行首/行尾多余空白（含全角空格）与多余空行；
+ * - 每段之间严格空隔一行；
+ * - 连续对话（「」或『』开头）之间不空行。
+ */
+export function formatNovelText(raw: string): {
+  text: string;
+  paragraphs: number;
+  lines: number;
+} {
+  const paras: string[] = [];
+  for (const ln of raw.split(/\r?\n/)) {
+    const trimmed = ln.replace(/^[\s\u3000]+|[\s\u3000]+$/g, '');
+    if (trimmed.length > 0) {
+      paras.push(trimmed);
+    }
+  }
+
+  if (paras.length === 0) {
+    return { text: '', paragraphs: 0, lines: 0 };
+  }
+
+  const out: string[] = [];
+  for (let i = 0; i < paras.length; i += 1) {
+    const curr = paras[i];
+    if (i > 0) {
+      const prev = paras[i - 1];
+      const bothDialogue = isDialogueLine(prev) && isDialogueLine(curr);
+      if (!bothDialogue) {
+        out.push('');
+      }
+    }
+    out.push(curr);
+  }
+
+  return {
+    text: `${out.join('\n')}\n`,
+    paragraphs: paras.length,
+    lines: out.length,
+  };
+}
+
+/**
+ * 清理从 Gemini 网页端复制回来的正文（剥离代码块围栏并自动按规范齐整排版）。
  */
 export function cleanImportedChapterText(raw: string): string {
   let text = raw.trim();
-  // 如果整段被 ```markdown ... ``` 包裹，先剥掉围栏
   const fenceMatch = text.match(/^```(?:markdown|md|txt)?\s*\n([\s\S]*?)\n```$/i);
   if (fenceMatch) {
     text = fenceMatch[1].trim();
   }
-  return text + '\n';
+  return formatNovelText(text).text;
 }

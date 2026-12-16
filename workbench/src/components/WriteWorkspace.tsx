@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  AlignLeft,
   CheckCircle2,
   ListChecks,
   PanelRight,
@@ -10,6 +11,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { formatNovelText } from '../core/draftChecker';
 import type {
   ChapterOutlineItem,
   CharacterCard,
@@ -80,6 +82,7 @@ export const WriteWorkspace: React.FC<WriteWorkspaceProps> = React.memo(({
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('check');
   const [showTypoMenu, setShowTypoMenu] = useState(false);
   const [typo, setTypo] = useState<EditorTypo>(loadTypo);
+  const [formatTip, setFormatTip] = useState('');
 
   useEffect(() => {
     try {
@@ -107,15 +110,34 @@ export const WriteWorkspace: React.FC<WriteWorkspaceProps> = React.memo(({
       onContentChange(editorContent + p);
       return;
     }
-    const start = el.selectionStart;
-    const end = el.selectionEnd;
+    const prevScrollTop = el.scrollTop;
+    const start = el.selectionStart ?? editorContent.length;
+    const end = el.selectionEnd ?? start;
     const next = editorContent.slice(0, start) + p + editorContent.slice(end);
+    const cursor = start + p.length;
     onContentChange(next);
     requestAnimationFrame(() => {
-      el.focus();
-      const cursor = start + p.length;
+      el.focus({ preventScroll: true });
       el.setSelectionRange(cursor, cursor);
+      el.scrollTop = prevScrollTop;
     });
+  };
+
+  const handleFormatContent = () => {
+    if (!editorContent.trim()) return;
+    const el = editorRef.current;
+    const prevScrollTop = el?.scrollTop ?? 0;
+    const { text, paragraphs, lines } = formatNovelText(editorContent);
+    if (text !== editorContent) {
+      onContentChange(text);
+    }
+    setFormatTip(`已齐整（${paragraphs}段/${lines}行）`);
+    setTimeout(() => setFormatTip(''), 2400);
+    if (el) {
+      requestAnimationFrame(() => {
+        el.scrollTop = prevScrollTop;
+      });
+    }
   };
 
   const fontSizeClass =
@@ -344,10 +366,25 @@ export const WriteWorkspace: React.FC<WriteWorkspaceProps> = React.memo(({
               </button>
             )}
             {dirty && <span className="w-2 h-2 rounded-full bg-accent shrink-0" title="有未保存修改" />}
-            {saveTip && <span className="text-xs text-sea font-medium shrink-0">{saveTip}</span>}
+            {(formatTip || saveTip) && (
+              <span className="text-xs text-sea font-medium shrink-0">{formatTip || saveTip}</span>
+            )}
           </div>
 
           <div className="flex items-center gap-1 shrink-0 relative">
+            {/* 一键齐整排版按钮 */}
+            <button
+              type="button"
+              disabled={!editorContent.trim()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleFormatContent}
+              title="一键齐整格式：段间空一行、连续对话不空行、清理多余空白"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-ink/70 hover:bg-ink/[0.06] hover:text-ink disabled:opacity-35 transition"
+            >
+              <AlignLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">齐整排版</span>
+            </button>
+
             {/* 排版微调按钮 */}
             <button
               type="button"
@@ -442,18 +479,18 @@ export const WriteWorkspace: React.FC<WriteWorkspaceProps> = React.memo(({
           </div>
         </div>
 
-        {/* 全宽居中沉浸式正文编辑区 */}
+        {/* 全宽居中沉浸式正文编辑区（由 textarea 单独承担纵向滚动，避免嵌套滚动引发跳底） */}
         <div
-          className="flex-1 min-h-0 overflow-y-auto ios-scroll"
+          className="flex-1 min-h-0 overflow-hidden"
           onClick={() => showTypoMenu && setShowTypoMenu(false)}
         >
-          <div className="max-w-3xl mx-auto h-full flex flex-col px-4 sm:px-8 py-4 sm:py-6">
+          <div className="max-w-3xl mx-auto h-full flex flex-col">
             <textarea
               ref={editorRef}
               value={editorContent}
               onChange={(e) => onContentChange(e.target.value)}
               placeholder="在此沉浸写作，或点击右下角状态胶囊随时核对细纲、人物卡与质量体检..."
-              className={`flex-1 w-full bg-transparent text-ink placeholder:text-ink/35 resize-none focus:outline-none min-h-[60vh] ${fontSizeClass} ${
+              className={`flex-1 h-full w-full overflow-y-auto ios-scroll bg-transparent px-4 sm:px-8 py-4 sm:py-6 text-ink placeholder:text-ink/35 resize-none focus:outline-none ${fontSizeClass} ${
                 typo.font === 'serif' ? 'font-serif-novel' : ''
               }`}
             />
@@ -467,6 +504,7 @@ export const WriteWorkspace: React.FC<WriteWorkspaceProps> = React.memo(({
               <button
                 key={p}
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => insertPunctuation(p)}
                 className="px-2 py-0.5 rounded text-xs text-ink/70 hover:bg-ink/[0.07] hover:text-ink shrink-0"
               >
